@@ -22,15 +22,17 @@ from livekit.agents.voice import Agent, AgentSession
 from livekit.agents.llm import mcp
 
 # Plugins
-from livekit.plugins import google as lk_google, openai as lk_openai, sarvam, silero
+from livekit.plugins import google as lk_google, openai as lk_openai, sarvam, silero, azure as lk_azure
+from livekit.agents.stt import FallbackAdapter as FallbackSTTAdapter
+from livekit.agents.tts import FallbackAdapter as FallbackTTSAdapter
 
 # ---------------------------------------------------------------------------
 # CONFIG
 # ---------------------------------------------------------------------------
 
-STT_PROVIDER       = "sarvam"
+STT_PROVIDER       = "azure"
 LLM_PROVIDER       = "gemini"
-TTS_PROVIDER       = "openai"
+TTS_PROVIDER       = "azure"
 
 GEMINI_LLM_MODEL   = "gemini-2.5-flash"
 OPENAI_LLM_MODEL   = "gpt-4o"
@@ -38,6 +40,8 @@ OPENAI_LLM_MODEL   = "gpt-4o"
 OPENAI_TTS_MODEL   = "tts-1"
 OPENAI_TTS_VOICE   = "nova"       # "nova" has a clean, confident female tone
 TTS_SPEED           = 1.15
+
+AZURE_TTS_VOICE    = "vi-VN-HoaiMyNeural" # Giọng nữ Tiếng Việt khá tự nhiên
 
 SARVAM_TTS_LANGUAGE = "en-IN"
 SARVAM_TTS_SPEAKER  = "rahul"
@@ -210,9 +214,19 @@ def _build_stt():
             flush_signal=True,
             sample_rate=16000,
         )
+    elif STT_PROVIDER == "azure":
+        logger.info("STT → Azure Speech (vi-VN) with Whisper Fallback")
+        # Azure làm chính, Whisper làm dự phòng (Tự động fallback nếu Azure lỗi 403 chẳng hạn)
+        return FallbackSTTAdapter(
+            [
+                lk_azure.STT(language="vi-VN"),
+                lk_openai.STT(model="whisper-1", language="vi")
+            ],
+            vad=silero.VAD.load()
+        )
     elif STT_PROVIDER == "whisper":
         logger.info("STT → OpenAI Whisper")
-        return lk_openai.STT(model="whisper-1")
+        return lk_openai.STT(model="whisper-1", language="vi")
     else:
         raise ValueError(f"Unknown STT_PROVIDER: {STT_PROVIDER!r}")
 
@@ -236,6 +250,14 @@ def _build_tts():
             model="bulbul:v3",
             speaker=SARVAM_TTS_SPEAKER,
             pace=TTS_SPEED,
+        )
+    elif TTS_PROVIDER == "azure":
+        logger.info("TTS → Azure Speech (%s) with OpenAI Fallback", AZURE_TTS_VOICE)
+        return FallbackTTSAdapter(
+            [
+                lk_azure.TTS(voice=AZURE_TTS_VOICE),
+                lk_openai.TTS(model=OPENAI_TTS_MODEL, voice=OPENAI_TTS_VOICE, speed=TTS_SPEED)
+            ]
         )
     elif TTS_PROVIDER == "openai":
         logger.info("TTS → OpenAI TTS (%s / %s)", OPENAI_TTS_MODEL, OPENAI_TTS_VOICE)
